@@ -164,13 +164,17 @@
   </div>
 </section>
 
-<!-- Teaser: overview figure + one-line TL;DR. -->
+<!-- Teaser: reconstruct what is seen, generate what is not + one-line TL;DR. -->
 <section class="hero teaser">
   <div class="container is-max-desktop">
     <div class="hero-body" style="padding-top: 0;">
-      <img src="./static/images/overview.png"
-           alt="Method overview: VGGT encoder, Riemannian flow matching on the product manifold, DPT decoding heads"
+      <img src="./static/images/teaser.jpg"
+           alt="From a single unposed context view, two samples of our model: observed regions stay fixed, unseen regions are generated and vary with the noise"
            style="width: 100%; height: auto;"/>
+      <p class="has-text-centered is-size-6 has-text-grey" style="margin-top: 0.5em;">
+        From a single unposed view, two samples of our model. Regions the context observes
+        are reconstructed and stay fixed; unseen regions are generated and vary with the noise.
+      </p>
       <h2 class="subtitle has-text-centered" style="margin-top: 1.5em;">
         <b>TL;DR</b> &nbsp;We turn a frozen, deterministic 3D foundation model
         into a generative one by performing Riemannian flow matching directly in its latent space.
@@ -208,7 +212,7 @@
             <p class="title is-5 has-text-centered">Grounded in the latent geometry</p>
             <p>
               VGGT tokens do not live in Euclidean space but on a product of four
-              zero-mean hyperspheres. Euclidean flow matching collapses there;
+              zero-mean hyperspheres. Euclidean flow matching drifts off this manifold;
               our Riemannian formulation keeps every sample on the manifold the
               frozen decoders expect.
             </p>
@@ -293,6 +297,9 @@
         and depth; a newly trained RGB head adds appearance.
       </p>
     </div>
+    <img src="./static/images/overview.png"
+         alt="Method overview: VGGT encoder, Riemannian flow matching on the product manifold, DPT decoding heads"
+         style="width: 100%; height: auto; margin: 0.5em 0 1em 0;"/>
 
     <div style="margin-top: 1.5em;">
       <h3 class="title is-4">Why Riemannian?</h3>
@@ -309,9 +316,22 @@
           the architecture.
         </p>
         <p>
-          Euclidean flow matching pushes probability paths through the empty interior of these
-          spheres. Riemannian flow matching with geodesic interpolants stays on
-          $\mathcal{M}$, so the generated tokens remain valid inputs for the frozen decoding heads.
+          Standard Euclidean flow matching is harder on this space for two related reasons.
+          First, its straight-line path between two points on a sphere is a chord through the
+          empty interior, so part of the velocity is pure radial motion that the network has to
+          model, and any error in it moves samples off the radius the frozen decoder expects.
+          Second, the optimal Euclidean velocity
+          $u^\ast_t = \big(\mathbb{E}[x_1 \mid x_t] - x_t\big)/(1-t)$ contains the state itself:
+          the network has to reproduce its own input, near $t=0$ essentially Gaussian noise in
+          8,192 dimensions, through a much narrower architecture.
+        </p>
+        <p>
+          Riemannian flow matching follows geodesics instead,
+          $x_t = \mathrm{Exp}_{x_0}\!\big(t\,\mathrm{Log}_{x_0}(x_1)\big)$, with target
+          $u_t = \mathrm{Log}_{x_t}(x_1)/(1-t)$. This is a tangent vector at $x_t$: there is no radial
+          component, and the exponential map carries the current state forward, so the network never
+          has to copy it. Sampling uses Riemannian Euler steps that stay on $\mathcal{M}$ throughout.
+          The appendix analyses the learned trajectories, including endpoint prediction and model width.
         </p>
         <div style="clear: both;"></div>
       </div>
@@ -334,13 +354,24 @@
         deterministic reconstructor <b>DepthSplat</b>, the joint multimodal diffusion model
         <b>Matrix3D</b>, <b>Gen3R</b> (which maps VGGT features into a pretrained video model's
         latent space), and <b>GLD</b> (which, like us, generates in VGGT feature space but with
-        <em>Euclidean</em> flow matching). On ScanNet++ our method is best across every metric,
-        context count, and overlap regime, in both one- and two-sided settings. Gains are largest
+        <em>Euclidean</em> flow matching). On ScanNet++, our method achieves the best depth across every
+        metric, context count, and overlap regime, in both one- and two-sided settings. Gains are largest
         in the hard one-sided, low-overlap regime that demands the most extrapolation: RMSE drops
         by 28 to 45% and ARel by 34 to 54% relative to the strongest baseline, with $\delta_{<1.25}$
         up by 0.11 to 0.28. With a single context view we lift RGB PSNR from 13.86 to 17.61 and
         FID from 76.18 to 63.86, all while using <em>no</em> context poses, unlike every
-        baseline, and with a 120M-parameter flow model versus GLD's 1.3B.
+        baseline, and with a 120M-parameter flow model versus GLD's 1.3B. Only in the easiest
+        two-sided, high-overlap setting with four context views does DepthSplat obtain higher PSNR
+        and SSIM, as expected for a reconstruction method when the target is densely bracketed by
+        observed views; we retain better LPIPS and FID there.
+      </p>
+      <p>
+        On RE10K, where depth is evaluated against VGGT pseudo-depth and the smoother camera motion
+        makes the task more interpolation-dominated, the differences are smaller. In the one-sided
+        setting we achieve the strongest PSNR and LPIPS across all context counts, while in the
+        two-sided setting the posed baselines benefit from dense interpolation and achieve higher
+        reconstruction metrics. Overall, the largest gains occur where the target is least
+        constrained by the context.
       </p>
     </div>
     <img src="./static/images/novel_view.jpg"
@@ -378,11 +409,12 @@
            alt="Euclidean vs Riemannian flow matching on a ScanNet++ scene: RGB, depth and point map for GT, Riemannian and Euclidean"
            style="float: right; width: 38%; max-width: 320px; height: auto; margin: 0.3em 0 0.8em 1.5em;"/>
       <p>
-        With matched architecture, data, and training schedule, swapping our Riemannian formulation
-        for Euclidean flow matching degrades every metric on both modalities. On the two-sided,
-        low-overlap ScanNet++ setting with four context views, RGB PSNR increases by 1.41&nbsp;dB and
-        SSIM by 0.103, while LPIPS and FID drop by 41.8% and 23.9%; for depth, RMSE and ARel drop by
-        21.9% and 43.8%, $\delta_{<1.25}$ rises from 0.775 to 0.907, and FID improves by 8.9%.
+        With matched architecture, data, and training schedule, only the flow geometry changes,
+        and going from Euclidean to Riemannian flow matching improves every metric on both modalities.
+        On the two-sided, low-overlap ScanNet++ setting with four context views, RGB PSNR increases
+        by 1.41&nbsp;dB and SSIM by 0.103, while LPIPS and FID drop by 41.8% and 23.9%; for depth,
+        RMSE and ARel drop by 21.9% and 43.8%, $\delta_{<1.25}$ rises from 0.775 to 0.907, and FID
+        improves by 8.9%. The same trend holds across all context and overlap configurations.
       </p>
       <p>
         The reason is geometric. Euclidean straight-line transport carries the trajectory
@@ -393,6 +425,20 @@
         and direction, and much better aligned with the ground-truth tokens (cosine
         similarity 0.85 vs. 0.66). As the figure shows, the Euclidean point map buckles and ripples,
         while ours stays flat and clean.
+      </p>
+      <div style="clear: both;"></div>
+    </div>
+
+    <h3 class="title is-4" style="margin-top: 2em;">Beyond VGGT: Depth Anything 3</h3>
+    <div class="content has-text-justified">
+      <img src="./static/images/da3_qual.jpg"
+           alt="Novel-view depth on ScanNet++: ground truth, ours with VGGT and ours with Depth Anything 3"
+           style="float: right; width: 45%; max-width: 400px; height: auto; margin: 0.3em 0 0.8em 1.5em;"/>
+      <p>
+        Nothing in the formulation is specific to VGGT. Depth Anything 3 also LayerNorms the four
+        intermediate features its decoder consumes (blocks 11, 15, 19 and 23), so its latent space is
+        the same product of hyperspheres. With the identical formulation, architecture and training
+        recipe, the results closely track those with VGGT.
       </p>
       <div style="clear: both;"></div>
     </div>
